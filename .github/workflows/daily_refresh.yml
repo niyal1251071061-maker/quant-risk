@@ -1,0 +1,45 @@
+name: QuantRisk Daily Market Refresh
+
+on:
+  schedule:
+    - cron: "30 18 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Refresh daily OHLCV and features
+        run: python -u scripts/daily_refresh.py
+
+      - name: Verify ground truth parity
+        run: python scripts/verify_truth.py
+
+      - name: Run pytest smoke check
+        run: pytest -q
+
+      - name: Commit refreshed market data if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ reports/
+          if git diff --cached --quiet; then
+            echo "No market data changes to commit."
+          else
+            git commit -m "chore(data): automated daily market refresh"
+            git push
+          fi

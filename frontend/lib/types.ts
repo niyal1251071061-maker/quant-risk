@@ -271,10 +271,69 @@ export interface NewsRiskResponse {
   latency_ms: number;
 }
 
+export interface BlendedStrategyMetrics {
+  strategy: string;
+  final_value: number;
+  net_profit: number;
+  total_return_pct: number;
+  cagr_pct: number;
+  ann_vol_pct: number;
+  sharpe: number;
+  sortino: number;
+  mdd_pct: number;
+  cvar_95_pct: number;
+  worst_crash_loss: number;
+  weighted_avg_mdd_pct: number;
+  diversification_benefit_mdd: number;
+}
+
+export interface PortfolioMixRequest {
+  weights: Record<string, number>;
+  capital: number;
+  lam: LamValue;
+  preset: SimPreset;
+}
+
+export interface PortfolioMixResponse {
+  normalized_weights: Record<string, number>;
+  capital: number;
+  lam: number;
+  preset: SimPreset;
+  days: number;
+  start_date: string;
+  end_date: string;
+  crash_loss_saved: number;
+  buy_hold: BlendedStrategyMetrics;
+  vn_linex: BlendedStrategyMetrics;
+  dates: string[];
+  series: Record<string, number[]>;
+  drawdown_series: Record<string, number[]>;
+  cache_status: "HIT" | "MISS" | string;
+  latency_ms: number;
+}
+
+export interface CorrelationMatrixBlock {
+  days: number;
+  tickers: string[];
+  labels: string[];
+  matrix: number[][];
+}
+
+export interface PortfolioCorrelationResponse {
+  start_date: string;
+  end_date: string;
+  full_period: CorrelationMatrixBlock;
+  crisis_regime: CorrelationMatrixBlock;
+  takeaway: string;
+  cache_status: "HIT" | "MISS" | string;
+  latency_ms: number;
+}
+
 // UI State
 export type TabId =
   | "overview"
   | "simulator"
+  | "portfolio"
   | "comparison"
   | "explainability"
   | "guide";

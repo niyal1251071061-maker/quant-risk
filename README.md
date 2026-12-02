@@ -2,6 +2,18 @@
 
 A leakage-free quantitative risk-mitigation engine, walk-forward backtesting pipeline, and production-grade FastAPI + Next.js + Streamlit analytics platform supporting **5 diverse markets** with real `yfinance` data from 2014.
 
+## Live Demo & ₹0 Cloud Architecture
+
+[![QuantRisk CI](https://img.shields.io/badge/CI-Backend%20%2B%20Playwright%20E2E-brightgreen)](#test-suite-46-passing)
+[![Daily Market Refresh](https://img.shields.io/badge/GitHub%20Actions-Daily%20OHLCV%20Refresh-blue)](.github/workflows/daily_refresh.yml)
+
+- **Live Frontend (Vercel Hobby):** `https://quantrisk.vercel.app` *(replace with your Vercel deployment URL)*
+- **Live API (Render Free Web Service, 512 MB RAM):** `https://quantrisk-api.onrender.com` *(auto-deployed via `render.yaml` + `Dockerfile.render` with `LOW_MEMORY_MODE=1`, lazy LRU `maxsize=6` model cache, and native XGBoost TreeSHAP)*
+- **Interactive Features:**
+  - **Multi-Asset Portfolio Mixer (`POST /portfolio/mix` & `GET /portfolio/correlation`)**: Blend all 5 markets across 2019–2026 OOS holiday-aligned daily net returns (`10 bps` cost) with full-period & crisis correlation matrices.
+  - **1-Click Client-Side PDF Brief**: Export an A4 executive summary (`QuantRisk_Brief_{MARKET}_{DATE}.pdf`) directly from Overview via `jspdf`.
+  - **Playwright E2E Suite & Automated Daily Refresh**: End-to-end Chromium smoke tests + weekday post-close `daily_refresh.py` GitHub Action with K-S/Wasserstein drift checks.
+
 ## System Architecture
 
 ```mermaid
@@ -86,6 +98,9 @@ All metrics come directly from `reports/benchmark_summary.csv` (strictly out-of-
 | `GET /simulate?ticker=^GSPC&preset=covid_2020` | Portfolio crash simulator (4 strategies, 4 presets) |
 | `GET /scenarios?ticker=^NSEI&lam=0.5` | Best-case 1Y, worst-case 1Y, 95% CVaR & regime slices |
 | `GET /metrics/benchmarks?ticker=QQQ&lam=0.5` | Full OOS metrics, crisis regimes, λ Pareto & dynamic equity curve |
+| `POST /portfolio/mix` | Holiday-aligned 5-market portfolio blend & regime simulation |
+| `GET /portfolio/correlation` | Full-period & crisis cross-market correlation heatmaps |
+| `GET /news-risk?ticker=^NSEI` | Live macro & local RSS spillover sentiment adjustment |
 
 ## Measured API Serving Latency (`GET /predict`, λ=0.50)
 
@@ -138,11 +153,12 @@ docker compose up --build
 | Redis failover | 0.5s socket timeout → in-memory TTL fallback |
 | Zero PII | No user data stored; read-only analytics |
 
-## Test Suite (30/30 passing)
+## Test Suite (46+ passing)
 
 ```bash
-pytest -v                     # 30 passed, 0 failures
-ruff check src tests app.py   # All checks passed
+pytest -v                     # 46 passed, 0 failures
+ruff check src tests scripts app.py   # All checks passed
+cd frontend && npx playwright test    # Chromium live E2E smoke suite
 ```
 
 ## Limitations & Non-Advisory Notice

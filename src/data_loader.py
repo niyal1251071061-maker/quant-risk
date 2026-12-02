@@ -4,7 +4,6 @@ from __future__ import annotations
 import time
 
 import pandas as pd
-import yfinance as yf
 
 from src.config import RAW_DATA_DIR, MarketConfig
 
@@ -28,6 +27,8 @@ def _flatten_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _download_with_retry(ticker: str, start: str, end: str | None, retries: int = 3) -> pd.DataFrame:
+    import yfinance as yf
+
     for attempt in range(max(1, retries)):
         try:
             df = yf.download(ticker, start=start, end=end, auto_adjust=False, progress=False)

@@ -1,9 +1,12 @@
 """Pydantic v2 request/response schemas with strict ticker and parameter validation."""
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from src.config import DEFAULT_AVP_LAMBDA
 
 AllowedTicker = Literal["^NSEI", "^NSEBANK", "^GSPC", "QQQ", "GLD"]
 SimPreset = Literal["full", "covid_2020", "rate_hikes_2022", "bull_2023_2024"]
@@ -247,5 +250,78 @@ class NewsRiskResponse(BaseModel):
     fetched_at_utc: str
     direct_headlines: list[NewsHeadlineItem]
     indirect_headlines: list[NewsHeadlineItem]
+    cache_status: Literal["HIT", "MISS"]
+    latency_ms: float
+
+
+class PortfolioMixRequest(BaseModel):
+    weights: dict[AllowedTicker, float]
+    capital: float = Field(default=100_000.0, ge=100.0, le=100_000_000.0)
+    lam: float = Field(default=DEFAULT_AVP_LAMBDA, ge=0.0, le=5.0)
+    preset: SimPreset = "full"
+
+    @field_validator("weights")
+    @classmethod
+    def validate_weights(cls, value: dict[AllowedTicker, float]) -> dict[AllowedTicker, float]:
+        if not value:
+            raise ValueError("weights must contain at least one asset allocation.")
+        total = 0.0
+        for ticker, weight in value.items():
+            w = float(weight)
+            if not math.isfinite(w) or w < 0.0:
+                raise ValueError(f"Weight for {ticker} must be finite and non-negative.")
+            total += w
+        if total <= 0.0:
+            raise ValueError("Sum of portfolio weights must be greater than zero.")
+        return value
+
+
+class BlendedStrategyMetrics(BaseModel):
+    strategy: str
+    final_value: float
+    net_profit: float
+    total_return_pct: float
+    cagr_pct: float
+    ann_vol_pct: float
+    sharpe: float
+    sortino: float
+    mdd_pct: float
+    cvar_95_pct: float
+    worst_crash_loss: float
+    weighted_avg_mdd_pct: float
+    diversification_benefit_mdd: float
+
+
+class PortfolioMixResponse(BaseModel):
+    normalized_weights: dict[str, float]
+    capital: float
+    lam: float
+    preset: SimPreset
+    days: int
+    start_date: str
+    end_date: str
+    crash_loss_saved: float
+    buy_hold: BlendedStrategyMetrics
+    vn_linex: BlendedStrategyMetrics
+    dates: list[str]
+    series: dict[str, list[float]]
+    drawdown_series: dict[str, list[float]]
+    cache_status: Literal["HIT", "MISS"]
+    latency_ms: float
+
+
+class CorrelationMatrixBlock(BaseModel):
+    days: int
+    tickers: list[str]
+    labels: list[str]
+    matrix: list[list[float]]
+
+
+class PortfolioCorrelationResponse(BaseModel):
+    start_date: str
+    end_date: str
+    full_period: CorrelationMatrixBlock
+    crisis_regime: CorrelationMatrixBlock
+    takeaway: str
     cache_status: Literal["HIT", "MISS"]
     latency_ms: float

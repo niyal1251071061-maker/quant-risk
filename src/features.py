@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from statsmodels.tsa.stattools import adfuller
 
 from src.config import FEATURE_COLUMNS, PROCESSED_DATA_DIR, TRADING_DAYS_PER_YEAR
 
@@ -132,6 +131,8 @@ def compute_features(raw_df: pd.DataFrame) -> pd.DataFrame:
 
 def run_adf_stationarity_tests(df: pd.DataFrame) -> dict[str, dict[str, float | bool]]:
     """Run Augmented Dickey-Fuller stationarity test on raw Close vs Log_Return_1d."""
+    from statsmodels.tsa.stattools import adfuller
+
     results: dict[str, dict[str, float | bool]] = {}
     for col in ("Close", "Log_Return_1d"):
         series = df[col].dropna().to_numpy(dtype=np.float64)

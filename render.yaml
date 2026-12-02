@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: quantrisk-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: LOW_MEMORY_MODE
+        value: "1"
+      - key: MODEL_CACHE_MAXSIZE
+        value: "6"
+      - key: ALLOWED_ORIGINS
+        value: "https://quantrisk.vercel.app,http://localhost:3000"
+      - key: ALLOWED_ORIGIN_REGEX
+        value: 'https://.*\.vercel\.app'
+      - key: API_KEY
+        generateValue: true

@@ -408,3 +408,162 @@ def test_pipeline_retrain_auth_and_execution(client: TestClient, monkeypatch) ->
     r_after = client.get("/predict", params={"ticker": "^NSEI", "lam": 0.5})
     assert r_after.status_code == 200
     assert r_after.json()["cache_status"] == "MISS"
+
+
+def test_portfolio_mix_endpoint_valid_presets_and_validation(client: TestClient) -> None:
+    """Verify POST /portfolio/mix across valid weights, presets, cache HIT, and 422 rejections."""
+    import math
+
+    state.cache._mem_rate.clear()
+    state.cache.invalidate_prefix("portfolio_mix:")
+
+    payload = {
+        "weights": {"^NSEI": 40, "^GSPC": 30, "GLD": 30},
+        "capital": 100000,
+        "lam": 0.5,
+        "preset": "full",
+    }
+    r_full = client.post("/portfolio/mix", json=payload)
+    assert r_full.status_code == 200
+    d_full = r_full.json()
+    assert d_full["cache_status"] == "MISS"
+    assert abs(sum(d_full["normalized_weights"].values()) - 1.0) < 1e-4
+    assert 1 <= len(d_full["dates"]) <= 300
+    assert len(d_full["series"]["Blended Buy & Hold"]) == len(d_full["dates"])
+    assert len(d_full["series"]["Blended VN-LinEx Shield"]) == len(d_full["dates"])
+    for block in (d_full["buy_hold"], d_full["vn_linex"]):
+        assert math.isfinite(block["final_value"])
+        assert math.isfinite(block["cagr_pct"])
+        assert math.isfinite(block["sharpe"])
+        assert math.isfinite(block["sortino"])
+        assert math.isfinite(block["mdd_pct"])
+        assert math.isfinite(block["cvar_95_pct"])
+        assert block["diversification_benefit_mdd"] >= 0.0
+
+    # Identical effective weights in [0, 1] scale must hit cache
+    r_hit = client.post(
+        "/portfolio/mix",
+        json={"weights": {"^NSEI": 0.4, "^GSPC": 0.3, "GLD": 0.3}, "capital": 100000, "lam": 0.5, "preset": "full"},
+    )
+    assert r_hit.status_code == 200
+    assert r_hit.json()["cache_status"] == "HIT"
+
+    for preset in ("covid_2020", "rate_hikes_2022", "bull_2023_2024"):
+        r_p = client.post("/portfolio/mix", json={**payload, "preset": preset})
+        assert r_p.status_code == 200
+        assert r_p.json()["preset"] == preset
+        assert r_p.json()["days"] > 10
+
+    # Validation checks -> 422
+    assert client.post("/portfolio/mix", json={"weights": {"AAPL": 100}}).status_code == 422
+    assert client.post("/portfolio/mix", json={"weights": {"^NSEI": 0, "^GSPC": 0}}).status_code == 422
+    assert client.post("/portfolio/mix", json={"weights": {"^NSEI": -10, "^GSPC": 110}}).status_code == 422
+    assert client.post("/portfolio/mix", json={"weights": {"^NSEI": 100}, "capital": 50}).status_code == 422
+
+
+def test_portfolio_correlation_endpoint(client: TestClient) -> None:
+    """Verify GET /portfolio/correlation returns symmetric 5x5 matrices with 1.0 diagonal."""
+    state.cache._mem_rate.clear()
+    state.cache.invalidate_prefix("portfolio_corr:")
+
+    r_miss = client.get("/portfolio/correlation")
+    assert r_miss.status_code == 200
+    d = r_miss.json()
+    assert d["cache_status"] == "MISS"
+    assert len(d["takeaway"]) > 20
+
+    for key in ("full_period", "crisis_regime"):
+        block = d[key]
+        mat = block["matrix"]
+        assert len(block["tickers"]) == 5
+        assert len(block["labels"]) == 5
+        assert len(mat) == 5
+        assert block["days"] > 50
+        for i in range(5):
+            assert len(mat[i]) == 5
+            assert abs(mat[i][i] - 1.0) < 1e-6
+            for j in range(5):
+                assert -1.0 <= mat[i][j] <= 1.0
+                assert abs(mat[i][j] - mat[j][i]) < 1e-6
+
+    r_hit = client.get("/portfolio/correlation")
+    assert r_hit.status_code == 200
+    assert r_hit.json()["cache_status"] == "HIT"
+
+
+def test_native_xgboost_treeshap_matches_shap_treeexplainer(client: TestClient) -> None:
+    """Native XGBoost pred_contribs TreeSHAP must match shap.TreeExplainer within 1e-4."""
+    import numpy as np
+
+    from src.config import FEATURE_COLUMNS, MARKETS
+    from src.explain import compute_shap_attributions
+
+    for market_name in MARKETS:
+        bundle = state.models[(market_name, 0.5)]
+        booster = bundle["booster"]
+        df = state.datasets[market_name]
+        feat_cols = bundle.get("feature_cols", FEATURE_COLUMNS)
+        X_sample = df[feat_cols].iloc[-min(250, len(df)) :]
+        X_latest = X_sample.iloc[[-1]]
+
+        native_out = compute_shap_attributions(
+            booster, X_sample, X_latest, top_k=8, force_native=True
+        )
+        shap_out = compute_shap_attributions(
+            booster, X_sample, X_latest, top_k=8, force_native=False
+        )
+
+        native_global = {d["feature"]: d["mean_abs_shap"] for d in native_out["global_importance"]}
+        shap_global = {d["feature"]: d["mean_abs_shap"] for d in shap_out["global_importance"]}
+        assert list(native_global.keys()) == list(shap_global.keys())
+        for feat, native_val in native_global.items():
+            assert np.isclose(native_val, shap_global[feat], atol=1e-4)
+
+        native_local = {d["feature"]: d for d in native_out["local_drivers"]}
+        shap_local = {d["feature"]: d for d in shap_out["local_drivers"]}
+        assert list(native_local.keys()) == list(shap_local.keys())
+        for feat, native_item in native_local.items():
+            shap_item = shap_local[feat]
+            assert native_item.keys() == shap_item.keys()
+            assert native_item["human_label"] == shap_item["human_label"]
+            assert np.isclose(native_item["shap_value"], shap_item["shap_value"], atol=1e-4)
+            assert np.isclose(
+                native_item["feature_value"], shap_item["feature_value"], atol=1e-6
+            )
+
+
+def test_low_memory_mode_lazy_lru_cache_and_health(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LOW_MEMORY_MODE=1 must skip eager preload, enforce LRU maxsize=6, and still report 25 models."""
+    from src.api.main import _load_artifacts, _nearest_model
+    from src.config import LAMBDA_GRID, MARKETS
+
+    monkeypatch.setenv("LOW_MEMORY_MODE", "1")
+    try:
+        _load_artifacts()
+        assert len(state.models) == 0
+
+        health_resp = client.get("/health")
+        assert health_resp.status_code == 200
+        assert len(health_resp.json()["loaded_models"]) == len(MARKETS) * len(LAMBDA_GRID)
+
+        probed_pairs = [
+            ("NIFTY50", 0.0),
+            ("NIFTY50", 0.25),
+            ("NIFTY50", 0.5),
+            ("BANKNIFTY", 0.5),
+            ("SP500", 0.5),
+            ("QQQ", 0.5),
+            ("GLD", 0.5),
+            ("GLD", 1.0),
+        ]
+        for m_name, lam_val in probed_pairs:
+            bundle = _nearest_model(m_name, lam_val)
+            assert "booster" in bundle
+            assert len(state.models) <= 6
+
+        assert len(state.models) == 6
+    finally:
+        monkeypatch.delenv("LOW_MEMORY_MODE", raising=False)
+        _load_artifacts()

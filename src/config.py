@@ -161,15 +161,24 @@ DATABASE_URL: str = os.getenv(
     f"sqlite:///{(DATA_DIR / 'quant_risk.db').as_posix()}",
 )
 REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-ADMIN_API_KEY: str = os.getenv("ADMIN_API_KEY", "dev-admin-key-change-me")
+ADMIN_API_KEY: str = (
+    os.getenv("ADMIN_API_KEY") or os.getenv("API_KEY") or "dev-admin-key-change-me"
+)
 ALLOWED_ORIGINS: list[str] = [
-    o.strip()
+    o.strip().rstrip("/")
     for o in os.getenv(
         "ALLOWED_ORIGINS",
         "http://localhost:8501,http://127.0.0.1:8501,http://localhost:3000,http://127.0.0.1:3000",
     ).split(",")
-    if o.strip()
+    if o.strip() and o.strip() != "*"
 ]
+ALLOWED_ORIGIN_REGEX: str | None = os.getenv("ALLOWED_ORIGIN_REGEX", "").strip() or None
+LOW_MEMORY_MODE: bool = os.getenv("LOW_MEMORY_MODE", "0").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+MODEL_CACHE_MAXSIZE: int = int(os.getenv("MODEL_CACHE_MAXSIZE", "6"))
 MLFLOW_TRACKING_URI: str = os.getenv(
     "MLFLOW_TRACKING_URI",
     (PROJECT_ROOT / "mlruns").as_uri(),

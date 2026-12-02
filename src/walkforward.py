@@ -4,11 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import joblib
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from lightgbm import LGBMRegressor
 
 from src.config import (
     DEFAULT_AVP_LAMBDA,
@@ -375,6 +373,13 @@ def _fit_predict_lgbm_mse(
     y_val: pd.Series,
     X_te: pd.DataFrame,
 ) -> tuple[np.ndarray, np.ndarray]:
+    try:
+        import lightgbm as lgb
+        from lightgbm import LGBMRegressor
+    except ImportError as exc:
+        raise ImportError(
+            "lightgbm is required for _fit_predict_lgbm_mse(); install lightgbm from requirements.txt."
+        ) from exc
     model = LGBMRegressor(
         objective="regression",
         max_depth=4,

@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import joblib
@@ -26,6 +29,9 @@ from src.api.schemas import (
     MarketsResponse,
     ModelFeedbackResponse,
     NewsRiskResponse,
+    PortfolioCorrelationResponse,
+    PortfolioMixRequest,
+    PortfolioMixResponse,
     PredictResponse,
     RefreshResponse,
     RetrainMarketResult,
@@ -44,6 +50,7 @@ from src.api.security import (
     require_admin_key,
 )
 from src.config import (
+    ALLOWED_ORIGIN_REGEX,
     ALLOWED_ORIGINS,
     CACHE_TTL_SECONDS,
     DEFAULT_AVP_LAMBDA,
@@ -52,6 +59,7 @@ from src.config import (
     HIGH_VOL_THRESHOLD,
     LAMBDA_GRID,
     MARKETS,
+    MODEL_CACHE_MAXSIZE,
     MODELS_DIR,
     PROCESSED_DATA_DIR,
     REPORTS_DIR,
@@ -67,6 +75,12 @@ from src.features import compute_features, save_processed_dataset
 from src.feedback import summarize_latest_feedback
 from src.metrics import apply_transaction_costs
 from src.news import NEWS_CACHE_TTL_SECONDS, get_market_news_risk
+from src.portfolio import (
+    PORTFOLIO_TICKERS,
+    compute_cross_asset_correlations,
+    normalize_portfolio_weights,
+    simulate_blended_portfolio,
+)
 from src.scenarios import compute_market_scenarios
 from src.tracking import log_experiment_run
 from src.walkforward import apply_continuous_vol_overlay, train_and_save_production_model
@@ -78,10 +92,16 @@ DISCLAIMER = (
 logger = logging.getLogger(__name__)
 
 
+def _is_low_memory_mode() -> bool:
+    """Return True when lazy bounded LRU model loading is active."""
+    return os.getenv("LOW_MEMORY_MODE", "0").strip().lower() in {"1", "true", "yes"}
+
+
 class AppState:
     def __init__(self) -> None:
         self.start_time = time.monotonic()
-        self.models: dict[tuple[str, float], dict[str, Any]] = {}
+        self.models: OrderedDict[tuple[str, float], dict[str, Any]] = OrderedDict()
+        self.available_model_paths: dict[tuple[str, float], Path] = {}
         self.datasets: dict[str, pd.DataFrame] = {}
         self.cache = CacheAndRateLimiter()
 
@@ -89,9 +109,21 @@ class AppState:
 state = AppState()
 
 
+def _cache_model_bundle(key: tuple[str, float], bundle: dict[str, Any]) -> None:
+    """Store a model bundle in the bounded LRU cache when LOW_MEMORY_MODE is active."""
+    state.models[key] = bundle
+    state.models.move_to_end(key)
+    if _is_low_memory_mode():
+        maxsize = max(1, MODEL_CACHE_MAXSIZE)
+        while len(state.models) > maxsize:
+            state.models.popitem(last=False)
+
+
 def _load_artifacts() -> None:
     state.models.clear()
+    state.available_model_paths.clear()
     state.datasets.clear()
+    low_mem = _is_low_memory_mode()
     for market_name in MARKETS:
         proc_path = PROCESSED_DATA_DIR / f"{market_name}_features.parquet"
         if proc_path.exists():
@@ -99,7 +131,10 @@ def _load_artifacts() -> None:
         for lam in LAMBDA_GRID:
             mpath = MODELS_DIR / f"{market_name}_avp_lam{lam:.2f}.joblib"
             if mpath.exists():
-                state.models[(market_name, float(lam))] = joblib.load(mpath)
+                key = (market_name, float(lam))
+                state.available_model_paths[key] = mpath
+                if not low_mem:
+                    state.models[key] = joblib.load(mpath)
 
 
 @asynccontextmanager
@@ -113,6 +148,8 @@ async def lifespan(_: FastAPI):
     state.cache.invalidate_prefix("risk_baselines:")
     state.cache.invalidate_prefix("feedback:")
     state.cache.invalidate_prefix("news:")
+    state.cache.invalidate_prefix("portfolio_mix:")
+    state.cache.invalidate_prefix("portfolio_corr:")
     yield
 
 
@@ -128,6 +165,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "X-API-Key"],
@@ -144,14 +182,29 @@ def _enforce_rate_limit(request: Request) -> None:
 
 
 def _nearest_model(market: str, lam: float) -> dict[str, Any]:
-    available = [k for k in state.models if k[0] == market]
+    available = sorted(
+        {k for k in state.available_model_paths if k[0] == market}
+        | {k for k in state.models if k[0] == market}
+    )
     if not available:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"No pre-trained model loaded for {market}. Run src.experiments first.",
         )
     best_key = min(available, key=lambda k: abs(k[1] - lam))
-    return state.models[best_key]
+    if best_key in state.models:
+        state.models.move_to_end(best_key)
+        return state.models[best_key]
+
+    mpath = state.available_model_paths.get(best_key)
+    if mpath is None or not mpath.exists():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Model artifact missing for {market} at lam={best_key[1]:.2f}.",
+        )
+    bundle = joblib.load(mpath)
+    _cache_model_bundle(best_key, bundle)
+    return bundle
 
 
 def _snap_lambda(lam: float) -> float:
@@ -203,11 +256,12 @@ def _get_cached_news_risk(market: str) -> tuple[dict[str, Any], str]:
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
+    available_keys = sorted(set(state.available_model_paths) | set(state.models))
     return HealthResponse(
         status="ok",
         db_backend=get_db_backend_name(),
         cache_backend=state.cache.backend_name,
-        loaded_models=[f"{m}_lam{l:.2f}" for m, l in sorted(state.models)],
+        loaded_models=[f"{m}_lam{l:.2f}" for m, l in available_keys],
         uptime_seconds=round(time.monotonic() - state.start_time, 2),
     )
 
@@ -737,6 +791,84 @@ def get_news_risk(
     return NewsRiskResponse(**payload)
 
 
+@app.post("/portfolio/mix", response_model=PortfolioMixResponse)
+def post_portfolio_mix(
+    request: Request,
+    body: PortfolioMixRequest,
+) -> PortfolioMixResponse:
+    _enforce_rate_limit(request)
+    t0 = time.perf_counter()
+    snap_lam = _snap_lambda(body.lam)
+    norm_w = normalize_portfolio_weights({str(k): float(v) for k, v in body.weights.items()})
+    weight_sig = ",".join(f"{t}:{norm_w[t]:.6f}" for t in PORTFOLIO_TICKERS)
+    cache_key = f"portfolio_mix:{weight_sig}:{body.capital:.2f}:{snap_lam:.2f}:{body.preset}"
+
+    cached, cache_status = state.cache.get_json(cache_key)
+    if cached is not None:
+        cached["cache_status"] = "HIT"
+        cached["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return PortfolioMixResponse(**cached)
+
+    try:
+        computed = simulate_blended_portfolio(
+            weights=norm_w,
+            capital=float(body.capital),
+            lam=snap_lam,
+            preset=body.preset,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    payload = {
+        **computed,
+        "cache_status": cache_status,
+        "latency_ms": latency_ms,
+    }
+    state.cache.set_json(cache_key, payload)
+    return PortfolioMixResponse(**payload)
+
+
+@app.get("/portfolio/correlation", response_model=PortfolioCorrelationResponse)
+def get_portfolio_correlation(
+    request: Request,
+) -> PortfolioCorrelationResponse:
+    _enforce_rate_limit(request)
+    t0 = time.perf_counter()
+    cache_key = "portfolio_corr:all"
+
+    cached, cache_status = state.cache.get_json(cache_key)
+    if cached is not None:
+        cached["cache_status"] = "HIT"
+        cached["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return PortfolioCorrelationResponse(**cached)
+
+    try:
+        computed = compute_cross_asset_correlations(datasets=state.datasets)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    payload = {
+        **computed,
+        "cache_status": cache_status,
+        "latency_ms": latency_ms,
+    }
+    state.cache.set_json(cache_key, payload)
+    return PortfolioCorrelationResponse(**payload)
+
+
 @app.post("/pipeline/retrain", response_model=RetrainResponse)
 async def retrain_pipeline(
     ticker: AllowedTicker | None = Query(default=None, description="Optional single market ticker"),
@@ -764,7 +896,9 @@ async def retrain_pipeline(
 
             model_path = train_and_save_production_model(proc_df, market_name, lam=snap_lam)
             bundle = joblib.load(model_path)
-            state.models[(market_name, float(snap_lam))] = bundle
+            model_key = (market_name, float(snap_lam))
+            state.available_model_paths[model_key] = model_path
+            _cache_model_bundle(model_key, bundle)
 
             oos_df, _ = _load_oos_df(market_name, snap_lam)
             fb = summarize_latest_feedback(oos_df, bundle, proc_df)
@@ -840,6 +974,8 @@ async def retrain_pipeline(
                 "scenarios:",
                 "feedback:",
                 "risk_baselines:",
+                "portfolio_mix:",
+                "portfolio_corr:",
             )
         )
         return RetrainResponse(
@@ -887,11 +1023,13 @@ async def refresh_pipeline(
         inv_s = state.cache.invalidate_prefix("simulate:")
         inv_sc = state.cache.invalidate_prefix("scenarios:")
         inv_rb = state.cache.invalidate_prefix("risk_baselines:")
+        inv_pm = state.cache.invalidate_prefix("portfolio_mix:")
+        inv_pc = state.cache.invalidate_prefix("portfolio_corr:")
         return RefreshResponse(
             status="refreshed",
             refreshed_markets=refreshed,
             drift_summary=drift_summary,
-            cache_keys_invalidated=inv_p + inv_b + inv_s + inv_sc + inv_rb,
+            cache_keys_invalidated=inv_p + inv_b + inv_s + inv_sc + inv_rb + inv_pm + inv_pc,
         )
 
 

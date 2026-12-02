@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { Download } from "lucide-react";
 import {
   LineChart,
   Line,
@@ -16,6 +17,7 @@ import {
 import DangerGauge from "@/components/ui/DangerGauge";
 import MetricCard from "@/components/ui/MetricCard";
 import { fetchPredict, fetchBenchmarks, fetchNewsRisk } from "@/lib/api";
+import { downloadRiskBriefPdf } from "@/lib/exportPdf";
 import type {
   PredictResponse,
   BenchmarksResponse,
@@ -187,6 +189,29 @@ export default function OverviewTab({
 
   return (
     <div className="space-y-6">
+      {/* Action Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#111827] border border-slate-800 rounded-xl px-4 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+          <span className="font-semibold text-white">{predict.display_name}</span>
+          <span className="text-slate-600">|</span>
+          <span className="font-mono text-slate-300">
+            λ = {safeFixed(predict.lam ?? lam, 2)}
+          </span>
+          <span className="text-slate-600">|</span>
+          <span className="text-slate-400">
+            As of <span className="font-mono text-slate-200">{predict.as_of_date}</span>
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => downloadRiskBriefPdf({ predict, newsRisk, lam })}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition-colors cursor-pointer"
+        >
+          <Download className="w-4 h-4" />
+          Download PDF Brief
+        </button>
+      </div>
+
       {/* Top row: Gauge + Signal + Plain-English Brief */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Danger Gauge */}
@@ -614,10 +639,11 @@ function ErrorBanner({ message }: { message: string }) {
       <div className="text-rose-400 font-semibold">Unable to reach QuantRisk API</div>
       <div className="text-xs text-rose-200/90 font-mono">{message}</div>
       <div className="text-xs text-slate-400 pt-1">
-        Start the backend server:{" "}
+        Verify your configured{" "}
         <code className="bg-slate-900 px-2 py-0.5 rounded text-slate-200">
-          uvicorn src.api.main:app --host 127.0.0.1 --port 8000
-        </code>
+          NEXT_PUBLIC_API_URL
+        </code>{" "}
+        backend is reachable (free-tier cloud instances may take ~30–60s to wake).
       </div>
     </div>
   );

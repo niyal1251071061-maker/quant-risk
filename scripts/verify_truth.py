@@ -13,9 +13,9 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.api.main import app  # noqa: E402
-from src.config import FEATURE_COLUMNS, MARKETS  # noqa: E402
-from src.metrics import apply_transaction_costs, diebold_mariano_test  # noqa: E402
+from src.api.main import app
+from src.config import FEATURE_COLUMNS, MARKETS
+from src.metrics import apply_transaction_costs, diebold_mariano_test
 
 
 def main() -> int:
