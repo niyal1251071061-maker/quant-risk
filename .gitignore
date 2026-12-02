@@ -1,4 +1,4 @@
-# Virtual environment
+# Virtual environments
 venv/
 .venv/
 env/
@@ -11,14 +11,20 @@ __pycache__/
 .Python
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
 
-# Data (large files)
-data/*.parquet
-data/*.csv
+# Local databases & tracking
+*.db
+*.sqlite
+*.sqlite3
+mlruns/
+mlflow.db
 
-# Reports
-reports/*.png
-reports/*.csv
+# Ephemeral exports
+reports/exports/
+
+# Protected academic documents
+docs/college_forms/
 
 # Environment
 .env
@@ -27,6 +33,4 @@ reports/*.csv
 # IDE
 .vscode/
 .idea/
-
-# Jupyter
 .ipynb_checkpoints/

@@ -1,0 +1,5 @@
+Market,Variant,Days,CAGR,Sharpe,Sortino,MDD,Exposure,Status,Note
+SP500,Price_VIX_Only_Baseline,1764,0.078457,0.858146,1.189165,-0.099187,0.588261,baseline_ok,Pure causal price/VIX feature set (verified 5-market baseline unchanged).
+SP500,Price_VIX_Plus_GDELT_Tone_Lag1,0,,,,,,skipped_gdelt_offline_or_throttled,GDELT historical API unavailable/throttled (ReadTimeout); reported price-only baseline rows without modifying verified 5-market CSVs.
+NIFTY50,Price_VIX_Only_Baseline,1706,0.044067,0.5332,0.734756,-0.130505,0.542619,baseline_ok,Pure causal price/VIX feature set (verified 5-market baseline unchanged).
+NIFTY50,Price_VIX_Plus_GDELT_Tone_Lag1,0,,,,,,skipped_gdelt_offline_or_throttled,GDELT historical API unavailable/throttled (ReadTimeout); reported price-only baseline rows without modifying verified 5-market CSVs.
