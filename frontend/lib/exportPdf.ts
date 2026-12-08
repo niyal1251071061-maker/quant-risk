@@ -46,6 +46,24 @@ function truncateText(text: string, maxLen: number): string {
   return `${clean.slice(0, Math.max(0, maxLen - 3))}...`;
 }
 
+function extractBriefBullets(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    const cleaned = raw.map((item) => toAscii(item)).filter(Boolean).slice(0, 4);
+    if (cleaned.length > 0) return cleaned;
+  } else if (typeof raw === "string") {
+    const cleanText = toAscii(raw);
+    if (cleanText.length > 0) {
+      const sentences = cleanText
+        .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 4);
+      if (sentences.length > 0) return sentences;
+    }
+  }
+  return ["No automated summary available for this snapshot."];
+}
+
 export function downloadRiskBriefPdf({ predict, newsRisk, lam }: RiskBriefPdfInput): string {
   const doc = new jsPDF({
     orientation: "portrait",
@@ -97,6 +115,11 @@ export function downloadRiskBriefPdf({ predict, newsRisk, lam }: RiskBriefPdfInp
       ? predict.volatility_14d * 100
       : null;
 
+  const signalAscii = toAscii(predict.signal);
+  const signalAllocationText = signalAscii.includes("%")
+    ? signalAscii
+    : `${signalAscii} (${safeFixed(predict.recommended_allocation_pct, 1)}%)`;
+
   autoTable(doc, {
     startY: y,
     margin: { left: margin, right: margin },
@@ -118,7 +141,7 @@ export function downloadRiskBriefPdf({ predict, newsRisk, lam }: RiskBriefPdfInp
         "Quant Danger Score",
         `${safeFixed(quantDanger, 0)} / 100`,
         "Signal & Target Allocation",
-        `${toAscii(predict.signal)} (${safeFixed(predict.recommended_allocation_pct, 1)}%)`,
+        signalAllocationText,
       ],
       [
         "News Risk Adjustment",
@@ -154,10 +177,7 @@ export function downloadRiskBriefPdf({ predict, newsRisk, lam }: RiskBriefPdfInp
   doc.setFontSize(8);
   doc.setTextColor(51, 65, 85);
 
-  const bullets =
-    predict.plain_english_brief && predict.plain_english_brief.length > 0
-      ? predict.plain_english_brief.slice(0, 4)
-      : ["No automated summary bullets available for this snapshot."];
+  const bullets = extractBriefBullets(predict.plain_english_brief);
 
   for (const bullet of bullets) {
     const wrapped = doc.splitTextToSize(`* ${toAscii(bullet)}`, contentWidth);
@@ -256,13 +276,10 @@ export function downloadRiskBriefPdf({ predict, newsRisk, lam }: RiskBriefPdfInp
   doc.setDrawColor(203, 213, 225);
   doc.line(margin, pageHeight - 13, pageWidth - margin, pageHeight - 13);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(7);
+  doc.setFontSize(6.8);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    truncateText(
-      `Walk-Forward Verified (2019-2026 OOS, 10 bps cost) | ${toAscii(predict.disclaimer)}`,
-      128
-    ),
+    "Walk-Forward Verified (2019-2026 OOS, 10 bps cost) | Zero-PII Client Export | Educational risk research only - NOT financial advice.",
     margin,
     pageHeight - 8.5
   );
