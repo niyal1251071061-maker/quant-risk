@@ -1,6 +1,8 @@
 """API functional, schema, caching, simulator, and latency tests."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -312,6 +314,14 @@ def test_news_risk_endpoint_mocked_and_offline_safe(client: TestClient, monkeypa
     assert len(off_data["indirect_headlines"]) == 3
     assert all(h["spillover_note"] for h in off_data["direct_headlines"] + off_data["indirect_headlines"])
 
+    # Clean English / non-Latin / truncation filter assertions
+    assert news_mod._clean_and_validate_headline("India’s NIFTY rallies on RBI pause - Reuters", "Reuters") == (
+        "India's NIFTY rallies on RBI pause",
+        "Reuters",
+    )
+    assert news_mod._clean_and_validate_headline("U.S. yields hit 5%, and geopolit - 富途牛牛", "富途牛牛") is None
+    assert news_mod._clean_and_validate_headline("Fed signals pause ahead of... ", "Yahoo Finance RSS") is None
+
     # Mock live RSS & GDELT feeds with duplicates + Risk Alert terms
     state.cache.invalidate_prefix("news:")
     state.cache.invalidate_prefix("predict:")
@@ -369,11 +379,15 @@ def test_model_feedback_endpoint(client: TestClient) -> None:
     assert r_hit.json()["latency_ms"] < 50.0
 
 
-def test_pipeline_retrain_auth_and_execution(client: TestClient, monkeypatch) -> None:
-    """Verify /pipeline/retrain auth enforcement and expanding-window retrain execution."""
+def test_pipeline_retrain_auth_and_execution(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Verify /pipeline/retrain auth enforcement and isolated expanding-window retrain execution."""
     import pandas as pd
 
     import src.api.main as main_mod
+    import src.features as features_mod
+    import src.walkforward as walkforward_mod
     from src.config import RAW_DATA_DIR
 
     state.cache._mem_rate.clear()
@@ -383,6 +397,10 @@ def test_pipeline_retrain_auth_and_execution(client: TestClient, monkeypatch) ->
     # Warm predict cache so we can verify invalidation
     client.get("/predict", params={"ticker": "^NSEI", "lam": 0.5})
 
+    tmp_proc_dir = tmp_path / "processed"
+    tmp_models_dir = tmp_path / "models"
+    monkeypatch.setattr(features_mod, "PROCESSED_DATA_DIR", tmp_proc_dir)
+    monkeypatch.setattr(walkforward_mod, "MODELS_DIR", tmp_models_dir)
     monkeypatch.setattr(
         main_mod,
         "download_market_data",
@@ -390,24 +408,39 @@ def test_pipeline_retrain_auth_and_execution(client: TestClient, monkeypatch) ->
     )
     monkeypatch.setattr(main_mod, "log_experiment_run", lambda **kw: "mock-mlflow-run-001")
 
-    r_ok = client.post(
-        "/pipeline/retrain",
-        params={"ticker": "^NSEI", "lam": 0.5},
-        headers={"X-API-Key": ADMIN_API_KEY},
-    )
-    assert r_ok.status_code == 200
-    body = r_ok.json()
-    assert body["status"] == "retrained"
-    assert len(body["retrained_markets"]) == 1
-    item = body["retrained_markets"][0]
-    assert item["market"] == "NIFTY50"
-    assert item["best_iteration"] >= 10
-    assert item["mlflow_run_id"] == "mock-mlflow-run-001"
-    assert body["cache_keys_invalidated"] >= 1
+    orig_ds = state.datasets.get("NIFTY50")
+    orig_path = state.available_model_paths.get(("NIFTY50", 0.5))
+    orig_model = state.models.get(("NIFTY50", 0.5))
 
-    r_after = client.get("/predict", params={"ticker": "^NSEI", "lam": 0.5})
-    assert r_after.status_code == 200
-    assert r_after.json()["cache_status"] == "MISS"
+    try:
+        r_ok = client.post(
+            "/pipeline/retrain",
+            params={"ticker": "^NSEI", "lam": 0.5},
+            headers={"X-API-Key": ADMIN_API_KEY},
+        )
+        assert r_ok.status_code == 200
+        body = r_ok.json()
+        assert body["status"] == "retrained"
+        assert len(body["retrained_markets"]) == 1
+        item = body["retrained_markets"][0]
+        assert item["market"] == "NIFTY50"
+        assert item["best_iteration"] >= 10
+        assert item["mlflow_run_id"] == "mock-mlflow-run-001"
+        assert body["cache_keys_invalidated"] >= 1
+        assert (tmp_proc_dir / "NIFTY50_features.parquet").exists()
+        assert (tmp_models_dir / "NIFTY50_avp_lam0.50.joblib").exists()
+
+        r_after = client.get("/predict", params={"ticker": "^NSEI", "lam": 0.5})
+        assert r_after.status_code == 200
+        assert r_after.json()["cache_status"] == "MISS"
+    finally:
+        if orig_ds is not None:
+            state.datasets["NIFTY50"] = orig_ds
+        if orig_path is not None:
+            state.available_model_paths[("NIFTY50", 0.5)] = orig_path
+        if orig_model is not None:
+            state.models[("NIFTY50", 0.5)] = orig_model
+        state.cache.invalidate_prefix("predict:")
 
 
 def test_portfolio_mix_endpoint_valid_presets_and_validation(client: TestClient) -> None:

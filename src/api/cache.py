@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 import uuid
@@ -11,6 +12,8 @@ from typing import Any
 import redis
 
 from src.config import CACHE_TTL_SECONDS, RATE_LIMIT_PER_MIN, REDIS_URL
+
+logger = logging.getLogger(__name__)
 
 
 class CacheAndRateLimiter:
@@ -42,7 +45,8 @@ class CacheAndRateLimiter:
             )
             client.ping()
             self._redis = client
-        except Exception:
+        except Exception as exc:
+            logger.warning("Redis unavailable; falling back to in-memory cache (%s)", exc)
             self._redis = None
 
     @property
@@ -57,7 +61,8 @@ class CacheAndRateLimiter:
                 if raw is not None:
                     return json.loads(raw), "HIT"
                 return None, "MISS"
-            except Exception:
+            except Exception as exc:
+                logger.warning("Redis get_json failed; switching to in-memory fallback (%s)", exc)
                 self._redis = None
 
         now = time.monotonic()
@@ -79,7 +84,8 @@ class CacheAndRateLimiter:
             try:
                 self._redis.setex(key, ttl, raw)
                 return
-            except Exception:
+            except Exception as exc:
+                logger.warning("Redis set_json failed; switching to in-memory fallback (%s)", exc)
                 self._redis = None
 
         with self._lock:
@@ -107,7 +113,8 @@ class CacheAndRateLimiter:
                 pipe2.expire(rkey, 65)
                 pipe2.execute()
                 return True
-            except Exception:
+            except Exception as exc:
+                logger.warning("Redis rate_limit failed; switching to in-memory fallback (%s)", exc)
                 self._redis = None
 
         with self._lock:
@@ -135,7 +142,8 @@ class CacheAndRateLimiter:
                 keys = list(self._redis.scan_iter(match=f"{prefix}*"))
                 if keys:
                     count += int(self._redis.delete(*keys))
-            except Exception:
+            except Exception as exc:
+                logger.warning("Redis invalidate_prefix failed; switching to in-memory fallback (%s)", exc)
                 self._redis = None
 
         with self._lock:

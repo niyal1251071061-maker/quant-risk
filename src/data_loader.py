@@ -1,11 +1,14 @@
 """Real market data ingestion via yfinance with forward-fill-only VIX alignment."""
 from __future__ import annotations
 
+import logging
 import time
 
 import pandas as pd
 
 from src.config import RAW_DATA_DIR, MarketConfig
+
+logger = logging.getLogger(__name__)
 
 
 def _flatten_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
@@ -34,7 +37,8 @@ def _download_with_retry(ticker: str, start: str, end: str | None, retries: int 
             df = yf.download(ticker, start=start, end=end, auto_adjust=False, progress=False)
             if not df.empty:
                 return df
-        except Exception:
+        except Exception as exc:
+            logger.warning("yfinance attempt %d/%d failed for %s: %s", attempt + 1, retries, ticker, exc)
             if attempt == retries - 1:
                 return pd.DataFrame()
         if attempt < retries - 1:

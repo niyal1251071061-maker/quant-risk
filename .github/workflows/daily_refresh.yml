@@ -2,7 +2,7 @@ name: QuantRisk Daily Market Refresh
 
 on:
   schedule:
-    - cron: "30 18 * * 1-5"
+    - cron: "30 22 * * 1-5"
   workflow_dispatch:
 
 permissions:

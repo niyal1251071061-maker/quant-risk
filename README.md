@@ -1,6 +1,6 @@
 # QuantRisk — Volatility-Normalized LinEx (`VN-LinEx`) & Risk-Overlay Platform
 
-A leakage-free quantitative risk-mitigation engine, walk-forward backtesting pipeline, and production-grade FastAPI + Next.js + Streamlit analytics platform supporting **5 diverse markets** with real `yfinance` data from 2014.
+A leakage-free quantitative risk-mitigation engine, walk-forward backtesting pipeline, and production-grade FastAPI + Next.js analytics platform supporting **5 diverse markets** with real `yfinance` data from 2014.
 
 ## Live Demo & ₹0 Cloud Architecture
 
@@ -31,7 +31,6 @@ flowchart LR
     REP --> API
     API <--> CACHE["Redis / In-Memory TTL + Rate Limiter"]
     API <--> DB["PostgreSQL / SQLite Fallback"]
-    API --> UI1["Streamlit + Plotly (app.py)"]
     API --> UI2["Next.js 16 + Recharts (frontend/)"]
 ```
 
@@ -87,7 +86,7 @@ All metrics come directly from `reports/benchmark_summary.csv` (strictly out-of-
 | **Gold ETF** | Legacy AVP [Overlay] | 14.60% | 0.859 | 1.225 | -18.16% | 84.5% | 8.14x | 57 |
 | **Gold ETF** | XGBoost (VN-LinEx) [Overlay] | 7.74% | 0.831 | 1.146 | **-17.64%** | 52.3% | 6.13x | 146 |
 
-> **Fair Attribution & Statistical Assessment:** Volatility targeting (`Buy & Hold [Vol-Target]`) accounts for most of the Sharpe/Sortino improvement over unhedged `Buy & Hold`. Against `Buy & Hold [Vol-Target]`, `VN-LinEx [Overlay]` wins **5/5** on Max Drawdown, **3/5** on Sharpe & Sortino (`SP500`, `QQQ`, `GLD`), and **0/5** on CAGR. Against `XGBoost (MSE) [Vol-Overlay]`, `VN-LinEx [Overlay]` wins **3/5** on Sharpe/Sortino (`BANKNIFTY`, `SP500`, `QQQ`), **3/5** on MDD (`NIFTY50`, `SP500`, `GLD`), and **2/5** on CAGR, with pairwise Diebold-Mariano `p >= 0.0885` across all 5 markets (not statistically significant at `p < 0.05`).
+> **Fair Attribution & Statistical Assessment:** Volatility targeting (`Buy & Hold [Vol-Target]`) accounts for most of the Sharpe/Sortino improvement over unhedged `Buy & Hold`. Against `Buy & Hold [Vol-Target]`, `VN-LinEx [Overlay]` wins **5/5** on Max Drawdown, **2/5** on Sharpe & Sortino (`QQQ`, `GLD`), and **0/5** on CAGR. Against `XGBoost (MSE) [Vol-Overlay]`, `VN-LinEx [Overlay]` wins **3/5** on Sharpe (`SP500`, `QQQ`, `GLD`), **4/5** on Sortino (`BANKNIFTY`, `SP500`, `QQQ`, `GLD`), **4/5** on MDD (`NIFTY50`, `BANKNIFTY`, `SP500`, `GLD`), and **0/5** on CAGR, with pairwise Diebold-Mariano `p = 0.1909–0.9122` across all 5 markets (not statistically significant at `p < 0.05`).
 
 ## API Endpoints
 
@@ -112,7 +111,7 @@ All metrics come directly from `reports/benchmark_summary.csv` (strictly out-of-
 
 ## Quickstart
 
-### Local Development (3 terminals)
+### Local Development (2 terminals)
 ```bash
 # Terminal 1 — FastAPI backend
 pip install -r requirements.txt
@@ -124,9 +123,6 @@ cd frontend
 npm install
 npm run dev
 # Open http://localhost:3000
-
-# Terminal 3 — Streamlit fallback (optional)
-streamlit run app.py
 ```
 
 ### Forensic Verification
@@ -134,13 +130,12 @@ streamlit run app.py
 python scripts/verify_truth.py
 ```
 
-### Docker Compose (all services)
+### Docker Compose (API + Next.js + Postgres + Redis)
 ```bash
 cp .env.example .env
 docker compose up --build
 # API:        http://localhost:8000
 # Frontend:   http://localhost:3000
-# Streamlit:  http://localhost:8501
 ```
 
 ## Security Features (Verified)
@@ -148,7 +143,7 @@ docker compose up --build
 | Feature | Implementation |
 |---|---|
 | Payload size limit | Pure ASGI middleware (1 MB max POST) |
-| Security headers | X-Content-Type-Options, X-Frame-Options, CSP, HSTS |
+| Security headers | X-Content-Type-Options, X-Frame-Options, Referrer-Policy, CSP (`default-src 'none'`), Cache-Control (`no-store` on admin) *(TLS/HSTS at Render & Vercel edge)* |
 | Rate limiting | Sliding-window per-IP (60 req/min) |
 | Auth (admin ops) | `X-API-Key` header (`secrets.compare_digest`) |
 | Redis failover | 0.5s socket timeout → in-memory TTL fallback |
@@ -157,8 +152,8 @@ docker compose up --build
 ## Test Suite (46/46 passing)
 
 ```bash
-pytest -v                     # 46 passed, 0 failures
-ruff check src tests scripts app.py   # All checks passed
+pytest -v                             # 46 passed, 0 failures
+ruff check src tests scripts          # All checks passed
 cd frontend && npx playwright test    # Chromium live E2E smoke suite
 ```
 
@@ -166,4 +161,4 @@ cd frontend && npx playwright test    # Chromium live E2E smoke suite
 - **Research Only:** This platform is an educational risk-research demonstration and does not constitute financial or investment advice.
 - **Market Scope & Data License:** Validated on daily `yfinance` index/ETF data (`^NSEI`, `^NSEBANK`, `^GSPC`, `QQQ`, `GLD`, non-commercial research use only); performance depends on regime persistence and transaction cost assumptions (10 bps).
 - **Sensitivity to λ & Exposure:** `VN-LinEx [Overlay]` deploys `52.3%–65.6%` average capital (`mean(weights)`), so raw CAGR trails `Buy & Hold` in strong bull rallies (`0/5` CAGR wins vs. `Buy & Hold [Vol-Target]`) in exchange for `5/5` drawdown reductions.
-- **Statistical Significance:** Daily return differences between `VN-LinEx [Overlay]` and `XGBoost (MSE) [Vol-Overlay]` do not reach `p < 0.05` on pairwise Diebold-Mariano tests (`p = 0.0885–0.9889`).
+- **Statistical Significance:** Daily return differences between `VN-LinEx [Overlay]` and `XGBoost (MSE) [Vol-Overlay]` do not reach `p < 0.05` on pairwise Diebold-Mariano tests (`p = 0.1909–0.9122`).

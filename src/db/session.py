@@ -1,6 +1,7 @@
 """SQLAlchemy engine and session management with automatic SQLite fallback."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator
 
 from sqlalchemy import create_engine, text
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from src.config import DATA_DIR, DATABASE_URL
 from src.db.models import Base
+
+logger = logging.getLogger(__name__)
 
 
 def _build_engine(url: str) -> Engine:
@@ -33,7 +36,8 @@ def init_db() -> str:
             conn.execute(text("SELECT 1"))
         Base.metadata.create_all(bind=_engine)
         return _backend_name
-    except Exception:
+    except Exception as exc:
+        logger.warning("Primary DB unavailable; falling back to local SQLite: %s", exc)
         fallback_url = f"sqlite:///{(DATA_DIR / 'quant_risk.db').as_posix()}"
         _engine = _build_engine(fallback_url)
         _backend_name = "sqlite-fallback"

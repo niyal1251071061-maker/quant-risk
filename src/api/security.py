@@ -100,6 +100,13 @@ class SecurityHeadersMiddleware:
                         (b"referrer-policy", b"strict-origin-when-cross-origin"),
                     ]
                 )
+                if not path.startswith(("/docs", "/redoc", "/openapi.json")):
+                    headers.append(
+                        (
+                            b"content-security-policy",
+                            b"default-src 'none'; frame-ancestors 'none'",
+                        )
+                    )
                 if path.startswith(("/pipeline", "/api/v1/jobs")):
                     headers.append((b"cache-control", b"no-store"))
                 message["headers"] = headers

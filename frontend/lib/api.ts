@@ -22,8 +22,13 @@ const BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000").replac
 let hasConnectedOnce = false;
 let activeInitialRequests = 0;
 let isWaking = false;
+let lastClientRttMs: number | null = null;
 let coldStartTimer: ReturnType<typeof setTimeout> | null = null;
 const wakeListeners = new Set<(waking: boolean) => void>();
+
+export function getLastClientRttMs(): number | null {
+  return lastClientRttMs;
+}
 
 function setWakingState(next: boolean): void {
   if (isWaking === next) return;
@@ -95,6 +100,7 @@ async function request<T>(
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
+      const tStart = performance.now();
       try {
         const res = await fetch(`${BASE}${path}`, {
           ...init,
@@ -111,6 +117,7 @@ async function request<T>(
           }
           throw err;
         }
+        lastClientRttMs = Math.max(0.1, performance.now() - tStart);
         succeeded = true;
         return (await res.json()) as T;
       } catch (err) {

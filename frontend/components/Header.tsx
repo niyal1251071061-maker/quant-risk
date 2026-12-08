@@ -66,7 +66,7 @@ export default function Header({
               )}
               {apiLatencyMs !== undefined && (
                 <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full border border-slate-700 bg-slate-800/80 text-slate-300">
-                  API: {safeFixed(apiLatencyMs, 0, "0")} ms
+                  API: {apiLatencyMs < 1 ? "<1" : safeFixed(apiLatencyMs, 0, "1")} ms
                 </span>
               )}
             </div>

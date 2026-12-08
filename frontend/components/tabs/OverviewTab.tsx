@@ -72,12 +72,17 @@ export default function OverviewTab({
 
   useEffect(() => {
     let cancelled = false;
+    const predictTimed = (async () => {
+      const t0 = performance.now();
+      const res = await fetchPredict(ticker, lam);
+      return { res, rttMs: Math.max(0.1, performance.now() - t0) };
+    })();
     Promise.all([
-      fetchPredict(ticker, lam),
+      predictTimed,
       fetchBenchmarks(ticker, lam),
       fetchNewsRisk(ticker).catch(() => null),
     ])
-      .then(([p, b, n]) => {
+      .then(([{ res: p, rttMs }, b, n]) => {
         if (cancelled) return;
         setPredict(p);
         setBenchmarks(b);
@@ -85,7 +90,7 @@ export default function OverviewTab({
         setErrorState(null);
         setLoadedKey(reqKey);
         onDriftUpdate?.(p.drift.status);
-        onLatencyUpdate?.(p.latency_ms);
+        onLatencyUpdate?.(rttMs);
       })
       .catch((e: Error) => {
         if (!cancelled) setErrorState({ key: reqKey, message: e.message });
@@ -114,7 +119,6 @@ export default function OverviewTab({
       for (const s of EQUITY_STRATEGIES) {
         const val = eqMap[s.key]?.[i];
         if (typeof val === "number" && Number.isFinite(val)) {
-          eqRow[s.label] = Number(((val - 1.0) * 100.0).toString());
           eqRow[s.label] = Math.round((val - 1.0) * 10000.0) / 100.0;
         }
         const ddVal = ddMap[s.key]?.[i];
@@ -187,6 +191,10 @@ export default function OverviewTab({
     },
   ];
 
+  const combinedScore = predict.combined_danger_score ?? predict.danger_score;
+  const combinedLabel =
+    combinedScore >= 65 ? "High Danger" : combinedScore >= 35 ? "Caution" : "Calm";
+
   return (
     <div className="space-y-6">
       {/* Action Header Bar */}
@@ -220,8 +228,8 @@ export default function OverviewTab({
             Market Danger Score
           </div>
           <DangerGauge
-            score={predict.danger_score}
-            label={predict.danger_label}
+            score={combinedScore}
+            label={combinedLabel}
           />
           <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-mono">
             <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
@@ -422,6 +430,9 @@ export default function OverviewTab({
               </h2>
               <p className="text-xs text-slate-400">
                 Cumulative net return (%) after 10 bps transaction costs (λ = {safeFixed(benchmarks?.lam ?? lam, 2, "0.50")} VN-LinEx Shield vs. benchmarks)
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Live signals refresh daily (as of {predict.as_of_date}); walk-forward curves reflect the verified OOS benchmark window ({String(equityData[0]?.date ?? "")} to {String(equityData[equityData.length - 1]?.date ?? "")}).
               </p>
             </div>
             <div className="flex flex-wrap gap-3">

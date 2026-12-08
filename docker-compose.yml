@@ -32,7 +32,7 @@ services:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-quantrisk}:${POSTGRES_PASSWORD:-quantrisk}@postgres:5432/${POSTGRES_DB:-quantrisk}
       REDIS_URL: redis://redis:6379/0
       ADMIN_API_KEY: ${ADMIN_API_KEY:-dev-admin-key-change-me}
-      ALLOWED_ORIGINS: http://localhost:8501,http://127.0.0.1:8501,http://localhost:3000,http://127.0.0.1:3000
+      ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
     depends_on:
       postgres:
         condition: service_healthy
@@ -43,17 +43,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  dashboard:
-    build: .
-    command: streamlit run app.py --server.address 0.0.0.0 --server.port 8501
-    ports:
-      - "8501:8501"
-    environment:
-      API_BASE_URL: http://api:8000
-    depends_on:
-      api:
-        condition: service_healthy
 
   frontend:
     build:

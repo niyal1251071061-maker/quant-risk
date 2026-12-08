@@ -51,6 +51,7 @@ def test_security_response_headers_present(client: TestClient) -> None:
     assert resp.headers.get("X-Content-Type-Options") == "nosniff"
     assert resp.headers.get("X-Frame-Options") == "DENY"
     assert resp.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert resp.headers.get("Content-Security-Policy") == "default-src 'none'; frame-ancestors 'none'"
 
 
 def test_filename_path_traversal_sanitization() -> None:

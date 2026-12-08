@@ -1,6 +1,7 @@
 """Direct + indirect macro news spillover radar (strictly separated from price backtests)."""
 from __future__ import annotations
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -8,8 +9,14 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import quote_plus
 
+import httpx
 import numpy as np
-import requests
+
+logger = logging.getLogger(__name__)
+
+_NON_LATIN_RE = re.compile(
+    r"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]"
+)
 
 NEWS_CACHE_TTL_SECONDS: int = 1800  # 30-minute TTL cache
 
@@ -81,7 +88,7 @@ _MARKET_DIRECT_QUERIES: dict[str, tuple[str, str]] = {
 
 _INDIRECT_GDELT_QUERY = (
     "(crude oil OR OPEC OR US tariffs OR treasury yields OR geopolitical conflict "
-    "OR USD INR OR global inflation)"
+    "OR USD INR OR global inflation) sourcelang:english"
 )
 _INDIRECT_RSS_QUERY = "crude oil OPEC OR US tariffs OR Treasury yields OR USD INR OR geopolitical risk"
 
@@ -162,6 +169,41 @@ def compute_news_risk_adjustment(headlines: list[dict[str, Any]]) -> int:
     return int(np.clip(round(raw), -10, 15))
 
 
+def _normalize_ascii_punctuation(text: str) -> str:
+    cleaned = (
+        text.replace("’", "'")
+        .replace("‘", "'")
+        .replace("“", '"')
+        .replace("”", '"')
+        .replace("—", "-")
+        .replace("–", "-")
+    )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _clean_and_validate_headline(title: str, source: str) -> tuple[str, str] | None:
+    """Reject non-English or mid-word truncated headlines and normalize punctuation."""
+    clean_title = _normalize_ascii_punctuation(title)
+    clean_source = _normalize_ascii_punctuation(source) or "Financial Feed"
+    if not clean_title or _NON_LATIN_RE.search(clean_title) or _NON_LATIN_RE.search(clean_source):
+        return None
+    if "..." in clean_title or "\u2026" in clean_title:
+        return None
+
+    # Strip trailing " - Source" suffix if non-ASCII or redundant
+    if " - " in clean_title:
+        head, tail = clean_title.rsplit(" - ", 1)
+        if _NON_LATIN_RE.search(tail) or tail.lower() == clean_source.lower() or clean_source.lower() in tail.lower():
+            clean_title = head.strip()
+
+    if not clean_title or clean_title.endswith(("-", "|", ",", ";", ":")):
+        return None
+    # GDELT occasionally hard-cuts long descriptions around 200+ chars mid-word
+    if len(clean_title) >= 200 and clean_title[-1] not in {".", "!", "?", '"', "'", ")"}:
+        return None
+    return clean_title, clean_source
+
+
 def _format_headline(
     title: str,
     source: str,
@@ -194,22 +236,27 @@ def _fetch_rss_headlines(
     bucket: NewsBucket,
     timeout: float = 2.0,
 ) -> list[dict[str, Any]]:
-    resp = requests.get(
+    resp = httpx.get(
         url,
         timeout=timeout,
         headers={"User-Agent": "QuantRisk-EDI-Research/1.0"},
+        follow_redirects=True,
     )
     resp.raise_for_status()
     root = ET.fromstring(resp.text)
     items: list[dict[str, Any]] = []
-    for elem in root.findall(".//item")[:8]:
-        title = (elem.findtext("title") or "").strip()
-        if not title:
+    for elem in root.findall(".//item")[:10]:
+        raw_title = (elem.findtext("title") or "").strip()
+        if not raw_title:
             continue
         link = (elem.findtext("link") or "").strip()
         pub = (elem.findtext("pubDate") or "").strip()
         src_el = elem.find("source")
-        src = src_el.text.strip() if (src_el is not None and src_el.text) else source_fallback
+        raw_src = src_el.text.strip() if (src_el is not None and src_el.text) else source_fallback
+        cleaned = _clean_and_validate_headline(raw_title, raw_src)
+        if cleaned is None:
+            continue
+        title, src = cleaned
         items.append(_format_headline(title, src, pub, link, market_name, bucket))
     return items
 
@@ -221,22 +268,30 @@ def _fetch_gdelt_headlines(
 ) -> list[dict[str, Any]]:
     url = (
         "https://api.gdeltproject.org/api/v2/doc/doc"
-        f"?query={quote_plus(query)}&mode=artlist&maxrecords=10&format=json&timespan=3d"
+        f"?query={quote_plus(query)}&mode=artlist&maxrecords=15&format=json&timespan=3d"
     )
-    resp = requests.get(
+    resp = httpx.get(
         url,
         timeout=timeout,
         headers={"User-Agent": "QuantRisk-EDI-Research/1.0"},
+        follow_redirects=True,
     )
     resp.raise_for_status()
     data = resp.json()
     articles = data.get("articles") or []
     items: list[dict[str, Any]] = []
-    for art in articles[:8]:
-        title = str(art.get("title") or "").strip()
-        if not title:
+    for art in articles[:12]:
+        lang = str(art.get("language") or "").strip().lower()
+        if lang and lang not in {"english", "en"}:
             continue
-        src = str(art.get("domain") or "GDELT Global").strip()
+        raw_title = str(art.get("title") or "").strip()
+        if not raw_title:
+            continue
+        raw_src = str(art.get("domain") or "GDELT Global").strip()
+        cleaned = _clean_and_validate_headline(raw_title, raw_src)
+        if cleaned is None:
+            continue
+        title, src = cleaned
         pub = str(art.get("seendate") or "").strip()
         link = str(art.get("url") or "").strip()
         items.append(_format_headline(title, src, pub, link, market_name, "indirect"))
@@ -331,13 +386,15 @@ def get_market_news_risk(
         def _safe_rss(url: str, label: str, bucket: NewsBucket) -> list[dict[str, Any]]:
             try:
                 return _fetch_rss_headlines(url, label, market_name, bucket, timeout=timeout)
-            except Exception:
+            except Exception as exc:
+                logger.warning("RSS feed fetch failed (%s, %s): %s", market_name, label, exc)
                 return []
 
         def _safe_gdelt() -> list[dict[str, Any]]:
             try:
                 return _fetch_gdelt_headlines(_INDIRECT_GDELT_QUERY, market_name, timeout=timeout)
-            except Exception:
+            except Exception as exc:
+                logger.warning("GDELT feed fetch failed (%s): %s", market_name, exc)
                 return []
 
         with ThreadPoolExecutor(max_workers=4) as pool:

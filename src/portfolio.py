@@ -82,8 +82,8 @@ def load_aligned_oos_returns(
     overlap_start = max(s.index.min() for s in bh_series)
     overlap_end = min(s.index.max() for s in bh_series)
 
-    bh_df = pd.concat(bh_series, axis=1, join="outer").sort_index()
-    vnl_df = pd.concat(vnl_series, axis=1, join="outer").sort_index()
+    bh_df = pd.concat(bh_series, axis=1, join="outer", sort=True)
+    vnl_df = pd.concat(vnl_series, axis=1, join="outer", sort=True)
 
     bh_df = bh_df.loc[(bh_df.index >= overlap_start) & (bh_df.index <= overlap_end)].fillna(0.0)
     vnl_df = vnl_df.loc[(vnl_df.index >= overlap_start) & (vnl_df.index <= overlap_end)].fillna(0.0)

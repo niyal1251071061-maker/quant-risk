@@ -157,14 +157,14 @@ def main() -> int:
         ("inflated exposure 92.8/94.9/97.3/97.0/99.4", r"92\.8%|94\.9%|97\.3%|97\.0%|99\.4%|92\.8%–99\.4%"),
         ("outdated test count 20/22/23 passed", r"\b(20|22|23)\s+passed|\b22/22\b"),
     ]
-    for doc_name in ("README.md", "FULL_SYSTEM_AUDIT.md", "SECURITY_TEST_REPORT.md"):
+    for doc_name in ("README.md", "docs/FULL_SYSTEM_AUDIT.md", "docs/SECURITY_TEST_REPORT.md"):
         doc_path = ROOT / doc_name
         text = doc_path.read_text(encoding="utf-8")
         issues: list[str] = []
         for label, pat in stale_patterns:
             if re.search(pat, text):
                 issues.append(label)
-        if doc_name in ("README.md", "FULL_SYSTEM_AUDIT.md"):
+        if doc_name in ("README.md", "docs/FULL_SYSTEM_AUDIT.md"):
             if "Buy & Hold [Vol-Target]" not in text:
                 issues.append("missing Buy & Hold [Vol-Target]")
             if "XGBoost (MSE) [Vol-Overlay]" not in text:
@@ -173,7 +173,7 @@ def main() -> int:
             failures += len(issues)
             print(f"  STALE {doc_name}: {issues}")
         else:
-            print(f"  OK    {doc_name}: consistent with benchmark_summary.csv & 30-test suite")
+            print(f"  OK    {doc_name}: consistent with benchmark_summary.csv & 46+ test suite")
 
     leftover_names = [
         "scripts_audit_check.py",
