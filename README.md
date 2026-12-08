@@ -4,15 +4,16 @@ A leakage-free quantitative risk-mitigation engine, walk-forward backtesting pip
 
 ## Live Demo & ₹0 Cloud Architecture
 
-[![QuantRisk CI](https://img.shields.io/badge/CI-Backend%20%2B%20Playwright%20E2E-brightgreen)](#test-suite-46-passing)
+[![QuantRisk CI](https://img.shields.io/badge/CI-Backend%20%2B%20Playwright%20E2E-brightgreen)](#test-suite-4646-passing)
 [![Daily Market Refresh](https://img.shields.io/badge/GitHub%20Actions-Daily%20OHLCV%20Refresh-blue)](.github/workflows/daily_refresh.yml)
 
-- **Live Frontend (Vercel Hobby):** `https://quantrisk.vercel.app` *(replace with your Vercel deployment URL)*
-- **Live API (Render Free Web Service, 512 MB RAM):** `https://quantrisk-api.onrender.com` *(auto-deployed via `render.yaml` + `Dockerfile.render` with `LOW_MEMORY_MODE=1`, lazy LRU `maxsize=6` model cache, and native XGBoost TreeSHAP)*
+- **Live Frontend (Vercel Hobby):** [`https://quant-risk-zeta.vercel.app`](https://quant-risk-zeta.vercel.app)
+- **Live Backend Health (Render Free Web Service, 512 MB RAM):** [`https://quantrisk-api.onrender.com/health`](https://quantrisk-api.onrender.com/health) *(API root: [`https://quantrisk-api.onrender.com`](https://quantrisk-api.onrender.com), auto-deployed via `render.yaml` + `Dockerfile.render` with `LOW_MEMORY_MODE=1`, lazy LRU `maxsize=6` model cache, and native XGBoost TreeSHAP)*
 - **Interactive Features:**
-  - **Multi-Asset Portfolio Mixer (`POST /portfolio/mix` & `GET /portfolio/correlation`)**: Blend all 5 markets across 2019–2026 OOS holiday-aligned daily net returns (`10 bps` cost) with full-period & crisis correlation matrices.
+  - **Portfolio Mixer (`POST /portfolio/mix` & `GET /portfolio/correlation`)**: Blend all 5 markets across 2019–2026 OOS holiday-aligned daily net returns (`10 bps` cost) with full-period & crisis correlation matrices.
+  - **Live News & Global Spillover Radar (`GET /news-risk`)**: Dual-bucket direct market RSS + global macro spillover headlines scored with bounded `[-10, +15]` danger adjustments.
   - **1-Click Client-Side PDF Brief**: Export an A4 executive summary (`QuantRisk_Brief_{MARKET}_{DATE}.pdf`) directly from Overview via `jspdf`.
-  - **Playwright E2E Suite & Automated Daily Refresh**: End-to-end Chromium smoke tests + weekday post-close `daily_refresh.py` GitHub Action with K-S/Wasserstein drift checks.
+  - **Playwright E2E Suite & Daily Refresh GitHub Action**: End-to-end Chromium smoke tests + weekday automated `scripts/daily_refresh.py` GitHub Action with K-S/Wasserstein drift checks.
 
 ## System Architecture
 
@@ -153,7 +154,7 @@ docker compose up --build
 | Redis failover | 0.5s socket timeout → in-memory TTL fallback |
 | Zero PII | No user data stored; read-only analytics |
 
-## Test Suite (46+ passing)
+## Test Suite (46/46 passing)
 
 ```bash
 pytest -v                     # 46 passed, 0 failures
