@@ -53,6 +53,9 @@ def test_security_response_headers_present(client: TestClient) -> None:
     assert resp.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
     assert resp.headers.get("Content-Security-Policy") == "default-src 'none'; frame-ancestors 'none'"
 
+    https_resp = client.get("/health", headers={"X-Forwarded-Proto": "https"})
+    assert https_resp.headers.get("Strict-Transport-Security") == "max-age=31536000; includeSubDomains"
+
 
 def test_filename_path_traversal_sanitization() -> None:
     assert sanitize_filename("../../etc/passwd") == "passwd"

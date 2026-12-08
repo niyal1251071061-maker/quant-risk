@@ -322,6 +322,18 @@ def test_news_risk_endpoint_mocked_and_offline_safe(client: TestClient, monkeypa
     assert news_mod._clean_and_validate_headline("U.S. yields hit 5%, and geopolit - 富途牛牛", "富途牛牛") is None
     assert news_mod._clean_and_validate_headline("Fed signals pause ahead of... ", "Yahoo Finance RSS") is None
 
+    # Macro shock phrase-first scoring & hypothetical filter regressions
+    shock_sent, shock_pol = news_mod.score_headline(
+        "Oil Rises as Hormuz Attacks Keep Supply Risks Elevated, US Treasury Yields Climb Ahead of Jobs Data"
+    )
+    assert shock_sent == "Risk Alert"
+    assert shock_pol < 0
+    hyp_sent, hyp_pol = news_mod.score_headline(
+        "If the Stock Market Crashes in 2027, This Vanguard ETF Could Be Among the Worst to Own"
+    )
+    assert hyp_sent == "Neutral"
+    assert hyp_pol == 0.0
+
     # Mock live RSS & GDELT feeds with duplicates + Risk Alert terms
     state.cache.invalidate_prefix("news:")
     state.cache.invalidate_prefix("predict:")
@@ -600,3 +612,52 @@ def test_low_memory_mode_lazy_lru_cache_and_health(
     finally:
         monkeypatch.delenv("LOW_MEMORY_MODE", raising=False)
         _load_artifacts()
+
+
+def test_benchmarks_updates_full_oos_for_non_default_lambda(client: TestClient) -> None:
+    """GET /metrics/benchmarks?lam=1.0 must update full_oos VN-LinEx metrics to match lambda_ablation."""
+    state.cache._mem_rate.clear()
+    r05 = client.get("/metrics/benchmarks", params={"ticker": "^NSEI", "lam": 0.5})
+    r10 = client.get("/metrics/benchmarks", params={"ticker": "^NSEI", "lam": 1.0})
+    assert r05.status_code == 200
+    assert r10.status_code == 200
+
+    d05 = r05.json()
+    d10 = r10.json()
+    vnl_05 = next(r for r in d05["full_oos"] if r["Strategy"] == "XGBoost (VN-LinEx) [Overlay]")
+    vnl_10 = next(r for r in d10["full_oos"] if r["Strategy"] == "XGBoost (VN-LinEx) [Overlay]")
+    abl_10 = next(
+        r for r in d10["lambda_ablation"] if r["Mode"] == "Overlay" and abs(float(r["Lambda"]) - 1.0) < 1e-6
+    )
+
+    assert abs(float(vnl_10["CAGR"]) - float(abl_10["CAGR"])) < 1e-6
+    assert abs(float(vnl_10["MDD"]) - float(abl_10["MDD"])) < 1e-6
+    assert abs(float(vnl_10["Sharpe"]) - float(abl_10["Sharpe"])) < 1e-6
+    assert abs(float(vnl_10["CAGR"]) - float(vnl_05["CAGR"])) > 1e-4
+
+
+def test_predict_combined_danger_tier_and_brief_parity(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """/predict danger_score, danger_label, and plain_english_brief must match combined_danger_score tier."""
+    import src.api.main as main_mod
+
+    state.cache._mem_rate.clear()
+    state.cache.invalidate_prefix("predict:")
+    monkeypatch.setattr(
+        main_mod,
+        "_get_cached_news_risk",
+        lambda market: ({"news_risk_adjustment": 15}, "MISS"),
+    )
+
+    try:
+        resp = client.get("/predict", params={"ticker": "^GSPC", "lam": 0.5})
+        assert resp.status_code == 200
+        d = resp.json()
+        comb = int(d["combined_danger_score"])
+        exp_label = "High Danger" if comb >= 65 else ("Caution" if comb >= 35 else "Calm")
+        assert d["danger_score"] == comb
+        assert d["danger_label"] == exp_label
+        assert f"{comb}/100 ({exp_label})" in d["plain_english_brief"]
+    finally:
+        state.cache.invalidate_prefix("predict:")

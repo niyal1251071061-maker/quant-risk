@@ -34,7 +34,10 @@ export default function ExplainabilityTab({
 }: ExplainabilityTabProps) {
   const [predict, setPredict] = useState<PredictResponse | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [feedback, setFeedback] = useState<ModelFeedbackResponse | null>(null);
+  const [feedbackState, setFeedbackState] = useState<{
+    key: string;
+    data: ModelFeedbackResponse | null;
+  } | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>("");
   const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
   const [showJson, setShowJson] = useState(false);
@@ -42,25 +45,30 @@ export default function ExplainabilityTab({
   const reqKey = `${ticker}:${lam}`;
   const loading = loadedKey !== reqKey && errorState?.key !== reqKey;
   const error = errorState?.key === reqKey ? errorState.message : null;
+  const feedback = feedbackState?.key === reqKey ? feedbackState.data : null;
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      fetchPredict(ticker, lam),
-      fetchHealth(),
-      fetchModelFeedback(ticker, lam).catch(() => null),
-    ])
-      .then(([p, h, f]) => {
+    Promise.all([fetchPredict(ticker, lam), fetchHealth()])
+      .then(([p, h]) => {
         if (cancelled) return;
         setPredict(p);
         setHealth(h);
-        setFeedback(f);
         setErrorState(null);
         setLoadedKey(reqKey);
       })
       .catch((e: Error) => {
         if (!cancelled) setErrorState({ key: reqKey, message: e.message });
       });
+
+    fetchModelFeedback(ticker, lam)
+      .then((f) => {
+        if (!cancelled) setFeedbackState({ key: reqKey, data: f });
+      })
+      .catch(() => {
+        if (!cancelled) setFeedbackState({ key: reqKey, data: null });
+      });
+
     return () => {
       cancelled = true;
     };
@@ -96,9 +104,17 @@ export default function ExplainabilityTab({
         <div className="text-sm font-semibold text-slate-100 mb-1">
           Why This Signal? — Top SHAP Feature Drivers ({predict.display_name}, λ={safeFixed(lam, 2, "0.50")})
         </div>
-        <div className="text-xs text-slate-400 mb-4">
-          <span className="text-emerald-400 font-semibold">Green bars</span> push the expected return upward toward staying invested;{" "}
-          <span className="text-rose-400 font-semibold">red bars</span> pull it downward toward defensive cash.
+        <div className="text-xs text-slate-400 mb-4 space-y-1">
+          <div>
+            <span className="text-emerald-400 font-semibold">Green bars</span> push the expected return upward toward staying invested;{" "}
+            <span className="text-rose-400 font-semibold">red bars</span> pull it downward toward defensive cash.
+          </div>
+          {predict.recommended_allocation_pct < 50 &&
+            (predict.top_shap_drivers?.[0]?.shap_value ?? 0) > 0 && (
+              <div className="text-amber-300/90">
+                Note: Volatility targeting and the 200-day trend filter can keep allocation defensive even when the top return-predictor SHAP feature is mildly positive.
+              </div>
+            )}
         </div>
         <div className="w-full" style={{ height: Math.max(220, shapData.length * 46) }}>
           <ResponsiveContainer width="100%" height={Math.max(220, shapData.length * 46)}>

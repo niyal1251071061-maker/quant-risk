@@ -371,12 +371,17 @@ def predict(
         bundle["reference_returns"],
         df["Log_Return_1d"].to_numpy(dtype=np.float64),
     )
-    danger_score, danger_label = _compute_danger_score(
+    quant_danger_score, _ = _compute_danger_score(
         df, eff_vol, eff_vix, drift_raw["status"]
     )
     news_data, _ = _get_cached_news_risk(market)
     news_adj = int(news_data.get("news_risk_adjustment", 0))
-    combined_danger_score = int(np.clip(danger_score + news_adj, 0, 100))
+    combined_danger_score = int(np.clip(quant_danger_score + news_adj, 0, 100))
+    danger_label = (
+        "High Danger"
+        if combined_danger_score >= 65
+        else ("Caution" if combined_danger_score >= 35 else "Calm")
+    )
 
     shap_raw = compute_shap_attributions(booster, X_sample, X_latest, top_k=5)
     drivers = [ShapDriver(**d) for d in shap_raw["local_drivers"]]
@@ -393,7 +398,7 @@ def predict(
     plain_brief = (
         f"As of {df.index.max().date()}, our risk shield recommends '{signal_short}' "
         f"({alloc_pct:.1f}% equity / {cash_pct:.1f}% cash) for {cfg.display_name} with a "
-        f"Danger Score of {danger_score}/100 ({danger_label}). "
+        f"Danger Score of {combined_danger_score}/100 ({danger_label}). "
         f"Recent market turbulence is {vol_text} and the fear index sits at "
         f"{vix_text}. The biggest factor in today's reading is {top_driver}, and {drift_phrase}."
     )
@@ -411,8 +416,8 @@ def predict(
         "recommended_allocation_pct": alloc_pct,
         "signal": signal,
         "signal_short": signal_short,
-        "danger_score": danger_score,
-        "quant_danger_score": danger_score,
+        "danger_score": combined_danger_score,
+        "quant_danger_score": quant_danger_score,
         "news_risk_adjustment": news_adj,
         "combined_danger_score": combined_danger_score,
         "danger_label": danger_label,
@@ -632,6 +637,37 @@ def get_benchmarks(
 
     m_bench = bench_df[bench_df["Market"] == market]
     full_oos = m_bench[m_bench["Regime"] == "FULL_OOS"].to_dict(orient="records")
+    m_abl = abl_df[abl_df["Market"] == market]
+    if abs(snap_lam - float(DEFAULT_AVP_LAMBDA)) > 1e-6 and not m_abl.empty:
+        lam_rows = m_abl[np.isclose(m_abl["Lambda"].astype(float), float(snap_lam), atol=1e-6)]
+        mode_to_strategy = {
+            "Overlay": "XGBoost (VN-LinEx) [Overlay]",
+            "VNL_Calibrated": "XGBoost (VN-LinEx) [Cal]",
+            "AVP_Overlay": "XGBoost (AVP) [Overlay]",
+        }
+        metric_keys = (
+            "CAGR",
+            "Ann_Vol",
+            "Sharpe",
+            "Sortino",
+            "Calmar",
+            "MDD",
+            "Exposure",
+            "Downside_Hit",
+            "Annual_Turnover",
+            "RMSE",
+            "Trades",
+        )
+        for mode_name, strat_name in mode_to_strategy.items():
+            matched = lam_rows[lam_rows["Mode"] == mode_name]
+            if matched.empty:
+                continue
+            src_row = matched.iloc[0]
+            for row in full_oos:
+                if row.get("Strategy") == strat_name:
+                    for key in metric_keys:
+                        if key in src_row and key in row:
+                            row[key] = src_row[key]
     crisis = m_bench[m_bench["Regime"] != "FULL_OOS"].to_dict(orient="records")
     for row in crisis:
         cagr_val = row.get("CAGR")

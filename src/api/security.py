@@ -89,6 +89,9 @@ class SecurityHeadersMiddleware:
             return
 
         path = scope.get("path", "")
+        raw_headers = dict(scope.get("headers", []))
+        forwarded_proto = raw_headers.get(b"x-forwarded-proto", b"").decode("latin1").split(",")[0].strip().lower()
+        is_https = scope.get("scheme") == "https" or forwarded_proto == "https"
 
         async def send_with_headers(message) -> None:
             if message["type"] == "http.response.start":
@@ -100,6 +103,13 @@ class SecurityHeadersMiddleware:
                         (b"referrer-policy", b"strict-origin-when-cross-origin"),
                     ]
                 )
+                if is_https:
+                    headers.append(
+                        (
+                            b"strict-transport-security",
+                            b"max-age=31536000; includeSubDomains",
+                        )
+                    )
                 if not path.startswith(("/docs", "/redoc", "/openapi.json")):
                     headers.append(
                         (

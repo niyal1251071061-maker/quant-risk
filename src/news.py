@@ -5,7 +5,8 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 from urllib.parse import quote_plus
 
@@ -22,6 +23,27 @@ NEWS_CACHE_TTL_SECONDS: int = 1800  # 30-minute TTL cache
 
 SentimentLabel = Literal["Positive", "Neutral", "Risk Alert"]
 NewsBucket = Literal["direct", "indirect"]
+
+_MACRO_SHOCK_PHRASES: dict[str, float] = {
+    "oil rises": 1.8,
+    "oil surges": 2.0,
+    "crude rises": 1.8,
+    "crude surges": 2.0,
+    "yields climb": 1.7,
+    "yields rise": 1.7,
+    "yields surge": 1.9,
+    "hormuz": 2.0,
+    "attacks": 1.8,
+    "supply risks": 1.7,
+    "supply risk": 1.7,
+    "rate hike": 1.7,
+    "geopolitical": 1.5,
+    "tariffs": 1.5,
+    "tariff": 1.5,
+    "sanctions": 1.6,
+    "recession": 2.0,
+    "inflation jumps": 1.9,
+}
 
 _RISK_TERMS: dict[str, float] = {
     "crash": 2.0,
@@ -94,10 +116,23 @@ _INDIRECT_RSS_QUERY = "crude oil OPEC OR US tariffs OR Treasury yields OR USD IN
 
 
 def score_headline(title: str) -> tuple[SentimentLabel, float]:
-    """Score headline polarity using a fast CPU financial-risk lexicon."""
-    lower = title.lower()
-    risk_hits = sum(w for term, w in _RISK_TERMS.items() if term in lower)
-    pos_hits = sum(w for term, w in _POSITIVE_TERMS.items() if term in lower)
+    """Score headline polarity using phrase-first macro shock rules and a CPU lexicon."""
+    lower = re.sub(r"\s+", " ", title.strip().lower())
+    if lower.startswith("if "):
+        return "Neutral", 0.0
+
+    risk_hits = 0.0
+    pos_scan = lower
+    for phrase, weight in sorted(_MACRO_SHOCK_PHRASES.items(), key=lambda kv: -len(kv[0])):
+        if phrase in pos_scan:
+            risk_hits += weight
+            pos_scan = pos_scan.replace(phrase, " ")
+
+    for term, weight in _RISK_TERMS.items():
+        if term not in _MACRO_SHOCK_PHRASES and term in pos_scan:
+            risk_hits += weight
+
+    pos_hits = sum(w for term, w in _POSITIVE_TERMS.items() if term in pos_scan)
     net = float(pos_hits - risk_hits)
     polarity = float(np.clip(net / 3.0, -1.0, 1.0))
     if risk_hits >= pos_hits + 0.8:
@@ -244,7 +279,10 @@ def _fetch_rss_headlines(
     )
     resp.raise_for_status()
     root = ET.fromstring(resp.text)
-    items: list[dict[str, Any]] = []
+    now_utc = datetime.now(UTC)
+    cutoff = now_utc - timedelta(days=30)
+    recent_items: list[dict[str, Any]] = []
+    all_items: list[dict[str, Any]] = []
     for elem in root.findall(".//item")[:10]:
         raw_title = (elem.findtext("title") or "").strip()
         if not raw_title:
@@ -257,8 +295,20 @@ def _fetch_rss_headlines(
         if cleaned is None:
             continue
         title, src = cleaned
-        items.append(_format_headline(title, src, pub, link, market_name, bucket))
-    return items
+        formatted = _format_headline(title, src, pub, link, market_name, bucket)
+        all_items.append(formatted)
+        is_recent = True
+        if pub:
+            try:
+                dt = parsedate_to_datetime(pub)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=UTC)
+                is_recent = dt >= cutoff
+            except (TypeError, ValueError):
+                is_recent = True
+        if is_recent:
+            recent_items.append(formatted)
+    return recent_items if recent_items else all_items
 
 
 def _fetch_gdelt_headlines(
@@ -377,10 +427,10 @@ def get_market_news_risk(
             f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={quote_plus(yahoo_sym)}&region=US&lang=en-US"
         )
         gnews_direct_url = (
-            f"https://news.google.com/rss/search?q={quote_plus(direct_query)}&hl=en-US&gl=US&ceid=US:en"
+            f"https://news.google.com/rss/search?q={quote_plus(f'{direct_query} when:14d')}&hl=en-US&gl=US&ceid=US:en"
         )
         gnews_macro_url = (
-            f"https://news.google.com/rss/search?q={quote_plus(_INDIRECT_RSS_QUERY)}&hl=en-US&gl=US&ceid=US:en"
+            f"https://news.google.com/rss/search?q={quote_plus(f'{_INDIRECT_RSS_QUERY} when:14d')}&hl=en-US&gl=US&ceid=US:en"
         )
 
         def _safe_rss(url: str, label: str, bucket: NewsBucket) -> list[dict[str, Any]]:

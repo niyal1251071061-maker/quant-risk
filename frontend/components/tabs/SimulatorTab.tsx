@@ -238,11 +238,23 @@ export default function SimulatorTab({
             <>
               <span className="font-bold text-emerald-400">Crash Protection Saved: </span>
               In this {PRESETS.find((p) => p.id === sim.preset)?.label} window ({sim.start_date} →{" "}
-              {sim.end_date}, λ={safeFixed(sim.lam ?? lam, 2, "0.50")}), the VN-LinEx Shield protected{" "}
+              {sim.end_date}, λ={safeFixed(sim.lam ?? lam, 2, "0.50")}), the VN-LinEx Shield reduced
+              worst-case peak-to-trough drop across each strategy&apos;s equity path by{" "}
               <span className="font-bold text-white font-mono">
                 {fmtCurrency(sim.crash_money_saved, sim.currency_symbol)}
-              </span>{" "}
-              in worst-case drawdown losses compared to Buy &amp; Hold.
+              </span>
+              {bhResult && shieldResult ? (
+                <>
+                  {" "}
+                  (Max Drawdown improved by{" "}
+                  <span className="font-mono font-semibold text-emerald-300">
+                    {safeFixed(Math.abs(bhResult.mdd_pct) - Math.abs(shieldResult.mdd_pct), 2)} pct pts
+                  </span>
+                  : {safeFixed(shieldResult.mdd_pct, 2)}% vs {safeFixed(bhResult.mdd_pct, 2)}% for Buy &amp; Hold).
+                </>
+              ) : (
+                " compared to Buy & Hold."
+              )}
             </>
           ) : (
             <>
@@ -251,7 +263,7 @@ export default function SimulatorTab({
               <span className="font-semibold text-white">
                 {fmtCurrency(Math.abs(sim.crash_money_saved), sim.currency_symbol)}
               </span>{" "}
-              smaller worst-case peak-to-trough drop in this specific window ({sim.start_date} →{" "}
+              smaller worst-case peak-to-trough drop across each strategy&apos;s equity path in this window ({sim.start_date} →{" "}
               {sim.end_date}).{" "}
               {bhResult && shieldResult && bhResult.final_value > shieldResult.final_value
                 ? `Buy & Hold also finished higher (${fmtCurrency(bhResult.final_value, sim.currency_symbol)} vs. ${fmtCurrency(shieldResult.final_value, sim.currency_symbol)}).`

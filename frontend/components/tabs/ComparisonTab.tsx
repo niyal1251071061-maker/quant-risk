@@ -34,7 +34,8 @@ const TOOLTIPS: Record<string, string> = {
   Sharpe: "Risk-adjusted return: mean net return / annualized volatility. Higher is better.",
   Sortino: "Downside-risk-adjusted return: penalizes only negative volatility. Higher is better.",
   MDD: "Maximum Drawdown — largest peak-to-trough percentage drop. Smaller loss magnitude is better.",
-  "Exposure %": "Percentage of trading days invested in the market instead of defensive cash.",
+  "Exposure %":
+    "Average fraction of capital deployed in equities across the out-of-sample window (mean continuous weight).",
   Turnover: "Annualized position turnover (10 bps cost deducted on every change). Lower is cleaner.",
   Calmar: "CAGR divided by |MDD|. Reward per unit of worst historical drawdown.",
   Trades: "Total number of position switches across the out-of-sample window.",
@@ -54,11 +55,12 @@ export default function ComparisonTab({
   isQuantMode,
 }: ComparisonTabProps) {
   const [benchmarks, setBenchmarks] = useState<BenchmarksResponse | null>(null);
-  const [loadedTicker, setLoadedTicker] = useState<string>("");
-  const [errorState, setErrorState] = useState<{ ticker: string; message: string } | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string>("");
+  const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
 
-  const loading = loadedTicker !== ticker && errorState?.ticker !== ticker;
-  const error = errorState?.ticker === ticker ? errorState.message : null;
+  const reqKey = `${ticker}:${lam}`;
+  const loading = loadedKey !== reqKey && errorState?.key !== reqKey;
+  const error = errorState?.key === reqKey ? errorState.message : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -67,15 +69,15 @@ export default function ComparisonTab({
         if (cancelled) return;
         setBenchmarks(b);
         setErrorState(null);
-        setLoadedTicker(ticker);
+        setLoadedKey(reqKey);
       })
       .catch((e: Error) => {
-        if (!cancelled) setErrorState({ ticker, message: e.message });
+        if (!cancelled) setErrorState({ key: reqKey, message: e.message });
       });
     return () => {
       cancelled = true;
     };
-  }, [ticker, lam]);
+  }, [ticker, lam, reqKey]);
 
   const rows = useMemo(() => {
     if (!benchmarks) return [];

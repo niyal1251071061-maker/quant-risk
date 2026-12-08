@@ -262,8 +262,10 @@ export default function PortfolioTab({ lam }: PortfolioTabProps) {
                   </div>
                   <div className="text-right font-mono">
                     <div className="text-xs font-bold text-white">{safeFixed(rawVal, 0)}%</div>
-                    <div className="text-[10px] text-slate-400">
-                      eff {safeFixed(normPct, 1)}%
+                    <div
+                      className={`text-[10px] text-slate-400 transition-opacity ${loading ? "opacity-50" : ""}`}
+                    >
+                      {loading ? "eff …" : `eff ${safeFixed(normPct, 1)}%`}
                     </div>
                   </div>
                 </div>
@@ -375,13 +377,13 @@ export default function PortfolioTab({ lam }: PortfolioTabProps) {
               <span className="font-bold text-emerald-400">Blended Protection &amp; Diversification: </span>
               Across {mix.days} trading days ({mix.start_date} → {mix.end_date}, λ={safeFixed(mix.lam, 2, "0.50")}),{" "}
               <span className="font-semibold text-white">Blended VN-LinEx Shield</span>{" "}
-              {mix.crash_loss_saved >= 0 ? "protected " : "trailed by "}
+              {mix.crash_loss_saved >= 0 ? "reduced " : "trailed by "}
               <span className="font-mono font-bold text-white">
                 {fmtCurrency(Math.abs(mix.crash_loss_saved), currencySymbol)}
               </span>
               {mix.crash_loss_saved >= 0
-                ? " in worst-case peak-to-trough crash loss vs. Blended Buy & Hold."
-                : " in worst peak-to-trough crash drop in this slice."}
+                ? ` in worst-case peak-to-trough drop across each strategy's equity path vs. Blended Buy & Hold (MDD: ${safeFixed(mix.vn_linex.mdd_pct, 2)}% vs ${safeFixed(mix.buy_hold.mdd_pct, 2)}%, ${safeFixed(Math.abs(mix.buy_hold.mdd_pct) - Math.abs(mix.vn_linex.mdd_pct), 2)} pct pts shallower).`
+                : " in worst peak-to-trough drop across each strategy's equity path in this slice."}
             </div>
             <div className="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-emerald-500/40 text-xs font-mono">
               Diversification MDD Benefit:{" "}
